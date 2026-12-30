@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Todo List</title>
+<style>
+  body { font-family: system-ui, sans-serif; background: #f3f4f6; margin: 0; padding: 32px 16px; }
+  .app { max-width: 900px; margin: 0 auto; }
+  h1 { margin: 0 0 16px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; background: #fff; padding: 16px; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+  input[type=text] { flex: 1; min-width: 180px; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 16px; }
+  input[type=date] { padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; font-size: 16px; }
+  .add { cursor: pointer; border: 0; border-radius: 8px; padding: 10px 18px; background: #4f46e5; color: #fff; font-size: 16px; }
+  #notes { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 20px; margin-top: 24px; }
+  .note { background: #fde68a; padding: 16px; min-height: 140px; border-radius: 2px; box-shadow: 3px 5px 10px rgba(0,0,0,.2); display: flex; flex-direction: column; gap: 8px; position: relative; }
+  .note:nth-child(3n+2) { background: #bbf7d0; transform: rotate(1.5deg); }
+  .note:nth-child(3n+3) { background: #fbcfe8; transform: rotate(-1.5deg); }
+  .note:nth-child(3n+1) { transform: rotate(-.5deg); }
+  .text { flex: 1; font-size: 18px; word-break: break-word; }
+  .due { font-size: 13px; font-weight: 600; }
+  .overdue .due { color: #b91c1c; }
+  .note.done .text { text-decoration: line-through; opacity: .5; }
+  .row { display: flex; justify-content: space-between; align-items: center; }
+  .del { cursor: pointer; border: 0; background: transparent; font-size: 16px; }
+  .badge { align-self: flex-start; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 10px; color: #fff; }
+  .badge.High { background: #dc2626; }
+  .badge.Medium { background: #d97706; }
+  .badge.Low { background: #6b7280; }
+  .note.High { border-top: 6px solid #dc2626; }
+  .note.Medium { border-top: 6px solid #d97706; }
+  .note.Low { border-top: 6px solid #6b7280; }
+  .empty { color: #6b7280; margin-top: 24px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <h1>Todo List</h1>
+  <form id="form">
+    <input type="text" id="input" placeholder="What needs doing?" required>
+    <input type="date" id="due">
+    <button type="submit" class="add">Add</button>
+  </form>
+  <div id="notes"></div>
+  <div id="empty" class="empty">No tasks yet.</div>
+</div>
+<script>
+  let todos = [];
+  try { todos = JSON.parse(localStorage.getItem('todos') || '[]'); if (!Array.isArray(todos)) todos = []; } catch (e) { todos = []; }
+  function save() { try { localStorage.setItem('todos', JSON.stringify(todos)); } catch (e) {} }
+
+  // Importance ranking from text alone. School words always win (High).
+  const SCHOOL = 'homework|hw|assignment|essay|exam|test|quiz|midterm|final|finals|project|study|studying|class|lecture|lab|paper|report|school|course|college|professor|thesis|math|calculus|algebra|geometry|physics|chem|chemistry|bio|biology|history|english|spanish|science|econ|economics|psych|psychology|cs|syllabus|tutor';
+  const HIGH = 'urgent|asap|bill|pay|rent|tax|taxes|doctor|dentist|appointment|interview|deadline|due|emergency|passport|visa|rush|critical|important|medication|prescription|flight';
+  const MEDIUM = 'work|meeting|call|email|send|submit|schedule|book|renew|plan|review|prepare|presentation|client|boss|manager|errand';
+  const LOW = 'chore|chores|clean|laundry|dishes|shopping|shop|groceries|grocery|game|games|gaming|movie|netflix|relax|hobby|tidy|vacuum|gym|walk';
+  // phrases that would cause obvious false hits
+  const IGNORE = /\b(test drive|paper towels?|paper plates?|toilet paper|wrapping paper|work out|workout|final fantasy|due diligence)\b/gi;
+  const mk = w => new RegExp('\\b(?:' + w + ')(?:s|es)?\\b', 'i');
+  const RX = { school: mk(SCHOOL), high: mk(HIGH), medium: mk(MEDIUM), low: mk(LOW) };
+  function rankOf(text) {
+    const t = String(text || '').replace(IGNORE, ' ');
+    if (RX.school.test(t) || RX.high.test(t)) return 'High';
+    if (RX.medium.test(t)) return 'Medium';
+    if (RX.low.test(t)) return 'Low';
+    return 'Low'; // shortcut: unknown tasks default to Low; add keywords above to change
+  }
+  const ORDER = { High: 0, Medium: 1, Low: 2 };
+  function sortTodos(list) {
+    return list.map((t, i) => ({ t, i, r: ORDER[rankOf(t.text)] })).sort((a, b) => {
+      if (a.r !== b.r) return a.r - b.r;
+      if (a.t.due !== b.t.due) {
+        if (!a.t.due) return 1;
+        if (!b.t.due) return -1;
+        return a.t.due < b.t.due ? -1 : 1;
+      }
+      return a.i - b.i;
+    }).map(x => x.t);
+  }
+  function localToday() {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  function render() {
+    const box = document.getElementById('notes');
+    box.innerHTML = '';
+    const today = localToday();
+    const sorted = sortTodos(todos);
+    sorted.forEach(t => {
+      const n = document.createElement('div');
+      const rank = rankOf(t.text);
+      n.className = 'note ' + rank + (t.done ? ' done' : '') + (t.due && t.due < today && !t.done ? ' overdue' : '');
+      const text = document.createElement('div');
+      text.className = 'text';
+      text.textContent = t.text;
+      const due = document.createElement('div');
+      due.className = 'due';
+      due.textContent = t.due ? 'Due ' + t.due : 'No due date';
+      const row = document.createElement('div');
+      row.className = 'row';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = t.done;
+      cb.onchange = () => { t.done = cb.checked; save(); render(); };
+      const del = document.createElement('button');
+      del.className = 'del';
+      del.type = 'button';
+      del.textContent = '🗑';
+      del.onclick = () => { todos = todos.filter(x => x !== t); save(); render(); };
+      row.append(cb, del);
+      const badge = document.createElement('div');
+      badge.className = 'badge ' + rank;
+      badge.textContent = rank;
+      n.append(badge, text, due, row);
+      box.append(n);
+    });
+    document.getElementById('empty').style.display = todos.length ? 'none' : 'block';
+  }
+
+  document.getElementById('form').addEventListener('submit', e => {
+    e.preventDefault();
+    const input = document.getElementById('input');
+    const due = document.getElementById('due');
+    todos.push({ text: input.value.trim(), due: due.value, done: false });
+    input.value = '';
+    due.value = '';
+    save();
+    render();
+  });
+  render();
+</script>
+</body>
+</html>
